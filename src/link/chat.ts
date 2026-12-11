@@ -13,6 +13,10 @@ import {
 
 export type Vm = { noiseHost: string; vmId: string; vmToken: string }
 
+export type ChatItem =
+  | { type: 'text'; text: string }
+  | { type: 'image'; mime_type: string; data_base64: string; filename: string }
+
 const controlStream = 1
 const lookupStream = 2
 const postStream = 3
@@ -114,6 +118,7 @@ export async function sendOverLink(
   sessionId: string,
   message: string,
   signal: AbortSignal,
+  items?: ChatItem[],
 ): Promise<Outcome> {
   let failure: Outcome = 'not_sent'
   try {
@@ -183,6 +188,7 @@ export async function sendOverLink(
             output_modality: 'text',
             device_id: nodeId,
             session_id: sessionId,
+            ...(items?.length ? { items } : {}),
           }),
         )
         if (body.length <= 64 * 1024) {
@@ -260,11 +266,12 @@ export async function sendSideChat(
   nodeId: string,
   sessionId: string,
   message: string,
+  items?: ChatItem[],
 ): Promise<Outcome> {
   if (!nodeId || !sideChatId.test(sessionId)) return 'not_sent'
   try {
     return await withLink(vm, 75_000, (socket, signal) =>
-      sendOverLink(socket, nodeId, sessionId, message, signal),
+      sendOverLink(socket, nodeId, sessionId, message, signal, items),
     )
   } catch {
     return 'not_sent'

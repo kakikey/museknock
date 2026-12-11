@@ -14,6 +14,9 @@ export type WorkerEnv = {
     X_OAUTH2_CLIENT_SECRET?: string
     SLACK_SIGNING_SECRET?: string
     LINE_CHANNEL_SECRET?: string
+    LINE_CHANNEL_ACCESS_TOKEN?: string
+    LINE_GROUP_ID?: string
+    LINE_GROUP_RECIPIENTS?: string
     TWILIO_AUTH_TOKEN?: string
     TELEGRAM_WEBHOOK_SECRET?: string
     WECOM_TOKEN?: string

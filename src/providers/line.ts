@@ -9,6 +9,7 @@ const webhook = z.object({
       webhookEventId: z.string().regex(/^[!-~]{1,128}$/),
       type: z.string().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/),
       timestamp: z.number().optional(),
+      replyToken: z.string().optional(),
       source: z
         .object({
           type: z.string(),
@@ -48,9 +49,15 @@ export async function line(
     retractedMessageIds: parsed.data.events.flatMap((event) =>
       event.type === 'unsend' && event.unsend ? [event.unsend.messageId] : [],
     ),
-    events: parsed.data.events.map(({ webhookEventId, ...event }) => ({
+    // The reply token is a send capability, so it is kept in structured
+    // storage only and never enters the forwarded text. Sender and group
+    // IDs are structured too, for the later allowlist check.
+    events: parsed.data.events.map(({ webhookEventId, replyToken, ...event }) => ({
       key: webhookEventId,
       messageId: event.type === 'message' ? event.message?.id : undefined,
+      senderId: event.source?.userId,
+      groupId: event.source?.groupId,
+      replyToken: replyToken && replyToken.length <= 512 ? replyToken : undefined,
       type: event.type.toLowerCase(),
       text: JSON.stringify(event),
     })),

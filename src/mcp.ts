@@ -19,6 +19,8 @@ type DeliveryControls = Pick<
   | 'createBrowserSetupLink'
   | 'createSettingsLink'
   | 'sendTestNotification'
+  | 'sendLineMessage'
+  | 'lineQuotaStatus'
 >
 
 const readOnly = { readOnlyHint: true, openWorldHint: false }
@@ -98,6 +100,16 @@ export async function handleMcp(
       annotations: readOnly,
     },
     async () => result(await inbox.breakerStatus()),
+  )
+
+  server.registerTool(
+    'get_line_quota',
+    {
+      description:
+        'Read this month\'s LINE push usage against the 200-message budget (Japan calendar month, counted per recipient), the alert threshold, and whether LINE sending is configured.',
+      annotations: readOnly,
+    },
+    async () => result(await inbox.lineQuotaStatus()),
   )
 
   if (role === 'recovery') {
@@ -220,6 +232,31 @@ export async function handleMcp(
       },
     )
 
+    server.registerTool(
+      'send_line_message',
+      {
+        description:
+          'Push a text message to the configured LINE group. The destination is fixed in the Worker configuration. Each send counts once per group member against the monthly budget of 200; the result reports the remaining quota. Sends are refused once the budget would be exceeded.',
+        inputSchema: {
+          text: z.string().min(1).max(5000).describe('Message text to post to the LINE group.'),
+          kind: z
+            .string()
+            .max(64)
+            .optional()
+            .describe('Purpose label recorded in the send log, e.g. reminder or morning_summary.'),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true,
+        },
+      },
+      async ({ text, kind }) => {
+        const outcome = await inbox.sendLineMessage(text, kind)
+        return { ...result(outcome), isError: !outcome.ok }
+      },
+    )
   }
 
   const transport = new WebStandardStreamableHTTPServerTransport({

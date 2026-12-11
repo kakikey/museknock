@@ -6,6 +6,9 @@ export type HookEvent = Omit<Delivery, 'id'> & {
   parentId?: string
   messageId?: string
   coalesceKey?: string
+  senderId?: string
+  groupId?: string
+  replyToken?: string
 }
 type State = 'queued' | 'sending' | 'sent' | 'unknown' | 'suppressed' | 'expired'
 type Receipt =
@@ -138,6 +141,15 @@ export class DeliveryQueue {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS active_side_chat ON side_chats(destination) WHERE active = 1;
     `)
+    // Structured sender/group/reply-token fields for LINE events, added
+    // after the original schema shipped.
+    const columns = new Set(
+      this.sql.exec<{ name: string }>('PRAGMA table_info(events)').toArray().map((row) => row.name),
+    )
+    for (const name of ['senderId', 'groupId', 'replyToken'])
+      if (!columns.has(name)) this.sql.exec(`ALTER TABLE events ADD COLUMN ${name} TEXT`)
+    if (!columns.has('replyTokenAt'))
+      this.sql.exec('ALTER TABLE events ADD COLUMN replyTokenAt INTEGER')
   }
 
   getActiveSideChat(): SideChatTarget | undefined {
@@ -245,7 +257,7 @@ export class DeliveryQueue {
 
       const id = crypto.randomUUID()
       this.sql.exec(
-        "INSERT INTO events(id, source, key, type, text, state, createdAt, sessionId, destination, vmId, messageId) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)",
+        "INSERT INTO events(id, source, key, type, text, state, createdAt, sessionId, destination, vmId, messageId, senderId, groupId, replyToken, replyTokenAt) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id,
         event.source,
         event.key,
@@ -256,6 +268,10 @@ export class DeliveryQueue {
         this.destination,
         target.vmId,
         event.messageId ?? null,
+        event.senderId ?? null,
+        event.groupId ?? null,
+        event.replyToken ?? null,
+        event.replyToken ? now : null,
       )
       if (event.coalesceKey) {
         // A filtered callback cannot reserve the message for its other subscribed event types.
@@ -504,7 +520,24 @@ export class DeliveryQueue {
     )
   }
 
+  eventMeta(id: string) {
+    const row = this.sql
+      .exec<{
+        senderId: string | null
+        groupId: string | null
+        replyToken: string | null
+        replyTokenAt: number | null
+      }>('SELECT senderId, groupId, replyToken, replyTokenAt FROM events WHERE id = ?', id)
+      .toArray()[0]
+    return row ?? null
+  }
+
   private prune(now: number): void {
+    // Reply tokens expire within about a minute; drop them soon after.
+    this.sql.exec(
+      'UPDATE events SET replyToken = NULL WHERE replyToken IS NOT NULL AND replyTokenAt <= ?',
+      now - 10 * minute,
+    )
     this.sql.exec('DELETE FROM lease_snapshots WHERE retryAt <= ?', now)
     this.sql.exec('DELETE FROM delivery_retries WHERE retryAt <= ?', now - pendingLifetime)
     this.sql.exec('DELETE FROM retractions WHERE receivedAt <= ?', now - historyLifetime)
