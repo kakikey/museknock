@@ -1,9 +1,8 @@
 // LINE Messaging API client.
 //
-// Sending is limited to Push to the configured group for now. Reply is
-// included as a thin wrapper so the receipt-confirmation step can use it
-// without reworking this module; nothing calls it yet. Flex messages will
-// be added to the LineMessage union when card UI is needed.
+// Sending is Push to the configured group, plus Reply for receipt
+// confirmations within the reply-token window. Flex messages will be
+// added to the LineMessage union when card UI is needed.
 
 export type LineTextMessage = { type: 'text'; text: string }
 export type LineMessage = LineTextMessage
@@ -20,6 +19,8 @@ export type LineConfig = {
   accessToken?: string
   groupId?: string
   recipientCount: number
+  // LINE userIds whose group messages may receive a receipt confirmation.
+  allowedSenders: string[]
 }
 
 type FetchImpl = typeof fetch
@@ -35,6 +36,7 @@ export function lineConfig(env: {
   LINE_CHANNEL_ACCESS_TOKEN?: string
   LINE_GROUP_ID?: string
   LINE_GROUP_RECIPIENTS?: string
+  LINE_ALLOWED_SENDERS?: string
 }): LineConfig {
   const parsed = Number(env.LINE_GROUP_RECIPIENTS)
   return {
@@ -42,6 +44,14 @@ export function lineConfig(env: {
     groupId: env.LINE_GROUP_ID || undefined,
     // A group push counts once per member; the couple's group has two.
     recipientCount: Number.isInteger(parsed) && parsed > 0 ? parsed : 2,
+    allowedSenders: [
+      ...new Set(
+        (env.LINE_ALLOWED_SENDERS ?? '')
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ],
   }
 }
 

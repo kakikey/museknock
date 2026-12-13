@@ -64,7 +64,9 @@ function readPackets(socket: WebSocket, signal: AbortSignal) {
   }
 }
 
-async function openChannel(socket: WebSocket, signal: AbortSignal) {
+// Exported for the receipt session (link/receipt-session.ts), which keeps
+// a subscription open instead of posting once and disconnecting.
+export async function openChannel(socket: WebSocket, signal: AbortSignal) {
   socket.binaryType = 'arraybuffer'
   const receive = readPackets(socket, signal)
   function send(data: Uint8Array<ArrayBuffer>) {
@@ -92,7 +94,7 @@ async function openChannel(socket: WebSocket, signal: AbortSignal) {
   }
 }
 
-function subscribeRequest(stream: number, sessionId: string) {
+export function subscribeRequest(stream: number, sessionId: string) {
   return requestEnvelope(
     stream,
     '/chat/subscribe',
@@ -104,6 +106,31 @@ function subscribeRequest(stream: number, sessionId: string) {
     ],
     new TextEncoder().encode(JSON.stringify({ session_id: sessionId })),
   )
+}
+
+export function registrationEnvelopes(stream: number, nodeId: string, registration: string) {
+  return [
+    requestEnvelope(stream, '/link-control', []),
+    bodyEnvelope(
+      stream,
+      controlMessage({
+        type: 'req',
+        id: registration,
+        method: 'link.register',
+        params: {
+          node_id: nodeId,
+          display_name: 'MuseKnock',
+          platform: 'linux',
+          version: '0.1.0',
+          device_family: 'gadget',
+          model_id: 'museknock',
+          metadata: { model_name: 'MuseKnock' },
+          is_wakeup_supported: false,
+          commands_v2: {},
+        },
+      }),
+    ),
+  ]
 }
 
 function chatExists(status: number | undefined) {
@@ -124,28 +151,8 @@ export async function sendOverLink(
   try {
     const { write, read } = await openChannel(socket, signal)
     const registration = crypto.randomUUID()
-    await write(requestEnvelope(controlStream, '/link-control', []))
-    await write(
-      bodyEnvelope(
-        controlStream,
-        controlMessage({
-          type: 'req',
-          id: registration,
-          method: 'link.register',
-          params: {
-            node_id: nodeId,
-            display_name: 'MuseKnock',
-            platform: 'linux',
-            version: '0.1.0',
-            device_family: 'gadget',
-            model_id: 'museknock',
-            metadata: { model_name: 'MuseKnock' },
-            is_wakeup_supported: false,
-            commands_v2: {},
-          },
-        }),
-      ),
-    )
+    for (const envelope of registrationEnvelopes(controlStream, nodeId, registration))
+      await write(envelope)
 
     const messages = new ControlMessages()
     let awaitingStream = controlStream
@@ -227,6 +234,27 @@ export async function sendOverLink(
   }
 }
 
+export async function connectSocket(
+  vm: Vm,
+  signal: AbortSignal,
+): Promise<WebSocket & { accept(): void }> {
+  const url = new URL('https://' + vm.noiseHost + '/v1/noise')
+  url.searchParams.set('vm_id', vm.vmId)
+  const response = await fetch(url, {
+    headers: { Upgrade: 'websocket', Authorization: 'Bearer ' + vm.vmToken },
+    redirect: 'manual',
+    signal,
+  })
+  const socket = (response as Response & { webSocket?: WebSocket & { accept(): void } })
+    .webSocket
+  if (response.status !== 101 || !socket) {
+    await response.body?.cancel()
+    throw new Error('Muse Link upgrade failed')
+  }
+  socket.accept()
+  return socket
+}
+
 async function withLink<T>(
   vm: Vm,
   timeout: number,
@@ -236,19 +264,7 @@ async function withLink<T>(
   const timer = setTimeout(() => controller.abort(), timeout)
   let socket: (WebSocket & { accept(): void }) | undefined
   try {
-    const url = new URL('https://' + vm.noiseHost + '/v1/noise')
-    url.searchParams.set('vm_id', vm.vmId)
-    const response = await fetch(url, {
-      headers: { Upgrade: 'websocket', Authorization: 'Bearer ' + vm.vmToken },
-      redirect: 'manual',
-      signal: controller.signal,
-    })
-    socket = (response as Response & { webSocket?: typeof socket }).webSocket
-    if (response.status !== 101 || !socket) {
-      await response.body?.cancel()
-      throw new Error('Muse Link upgrade failed')
-    }
-    socket.accept()
+    socket = await connectSocket(vm, controller.signal)
     return await run(socket, controller.signal)
   } finally {
     clearTimeout(timer)

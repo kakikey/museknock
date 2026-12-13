@@ -329,7 +329,20 @@ export class DeliveryQueue {
         now - minute,
       )
       .one()
-    return Math.max(readyAt, count >= deliveriesPerMinute && oldest !== null ? oldest + minute : now)
+    const wake = Math.max(
+      readyAt,
+      count >= deliveriesPerMinute && oldest !== null ? oldest + minute : now,
+    )
+    // LINE events bypass the delivery rate limit so the reply-token
+    // window is not eaten by the queue; wake for them as soon as ready.
+    const { lineReadyAt } = this.sql.exec<{ lineReadyAt: number | null }>(
+      `SELECT MIN(MAX(COALESCE(r.retryAt, 0), CASE
+          WHEN events.vmId IN (SELECT value FROM json_each(s.vmIds)) THEN 0 ELSE COALESCE(s.retryAt, 0) END)) AS lineReadyAt
+       FROM events ${chatRetry} LEFT JOIN lease_snapshots s ON s.destination = events.destination
+       WHERE state = 'queued' AND events.destination = ? AND events.source = 'line'`,
+      this.destination,
+    ).one()
+    return lineReadyAt === null ? wake : Math.min(wake, Math.max(lineReadyAt, now))
   }
 
   claim(leasedVmIds: string[]): Claim | null {
@@ -346,7 +359,10 @@ export class DeliveryQueue {
       `,
         )
         .one()
-      if (busy || recent >= deliveriesPerMinute) return null
+      if (busy) return null
+      // LINE events are claimed ahead of other sources and bypass the
+      // per-minute delivery limit; the circuit breaker still applies.
+      const rateLimited = recent >= deliveriesPerMinute ? 1 : 0
 
       const event = this.sql
         .exec<Delivery & { sessionId: string; vmId: string }>(
@@ -355,16 +371,19 @@ export class DeliveryQueue {
         FROM events ${chatRetry}
         WHERE state = 'queued' AND events.destination = ? AND COALESCE(r.retryAt, 0) <= ?
           AND events.vmId IN (SELECT value FROM json_each(?)) AND NOT ${blockedByRule}
-        ORDER BY MAX(createdAt, COALESCE(r.retryAt, 0)), createdAt, events.rowid LIMIT 1
+          AND (? = 0 OR events.source = 'line')
+        ORDER BY (events.source = 'line') DESC,
+          MAX(createdAt, COALESCE(r.retryAt, 0)), createdAt, events.rowid LIMIT 1
       `,
-          this.destination, now, JSON.stringify(leasedVmIds),
+          this.destination, now, JSON.stringify(leasedVmIds), rateLimited,
         )
         .toArray()[0]
       if (!event) return null
 
       const attempt = crypto.randomUUID()
       const grant = () => {
-        this.sql.exec('INSERT INTO authorizations(startedAt) VALUES (?)', now)
+        if (event.source !== 'line')
+          this.sql.exec('INSERT INTO authorizations(startedAt) VALUES (?)', now)
         this.sql.exec(
           "UPDATE events SET state = 'sending', startedAt = ?, attempt = ?, outcome = NULL WHERE id = ?",
           now,

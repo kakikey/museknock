@@ -56,7 +56,12 @@ test('lineConfig defaults to two recipients and parses overrides', () => {
     accessToken: undefined,
     groupId: undefined,
     recipientCount: 2,
+    allowedSenders: [],
   })
+  assert.deepEqual(
+    lineConfig({ LINE_ALLOWED_SENDERS: 'U1, U2,,U1' }).allowedSenders,
+    ['U1', 'U2'],
+  )
   assert.equal(lineConfig({ LINE_GROUP_RECIPIENTS: '3' }).recipientCount, 3)
   assert.equal(lineConfig({ LINE_GROUP_RECIPIENTS: 'x' }).recipientCount, 2)
   assert.equal(lineConfig({ LINE_GROUP_RECIPIENTS: '0' }).recipientCount, 2)

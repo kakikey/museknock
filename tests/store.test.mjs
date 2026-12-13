@@ -439,7 +439,8 @@ test('the global cap survives restarts and destination changes across sources', 
   await call('registerSideChat', 'other', 'room-two')
   await call('setActiveSideChat', 'other')
   const github = await call('enqueue', event('two', 'github'))
-  const backlog = await call('enqueue', event('three', 'line'))
+  // Not 'line': LINE events claim ahead of other sources by design.
+  const backlog = await call('enqueue', event('three', 'slack'))
   const attempts = await Promise.all([call('claim'), call('claim')])
   assert.equal(attempts.filter(Boolean).length, 1)
   const claim = attempts.find(Boolean)
