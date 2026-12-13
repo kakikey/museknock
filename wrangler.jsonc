@@ -8,7 +8,7 @@
   "vars": {
     "LINE_GROUP_ID": "C6e8c66b0b940336657cceb4b3ccc23e8",
     "LINE_GROUP_RECIPIENTS": "2",
-    "LINE_ALLOWED_SENDERS": "U10f3df86140dc02895fae6862f69b8fd"
+    "LINE_ALLOWED_SENDERS": "U10f3df86140dc02895fae6862f69b8fd,U7d768d198bf3f6c31a0302eea1b72691"
   },
   "durable_objects": {
     "bindings": [{ "name": "INBOX", "class_name": "Inbox" }]
